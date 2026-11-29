@@ -22,8 +22,21 @@ export const errMsg = e => {
   return k ? ERR[k] : 'No pudimos completar la acción. Intenta de nuevo.'
 }
 
-// Rutas: /lumi-studio (clientas) · /lumi-studio/admin o /admin (dueña)
+// Rutas:
+//   /                    landing de Lumi (venta)
+//   /registro            alta de negocio · /precios · /terminos · /privacidad
+//   /<slug>              reservas de ese negocio (por defecto lumi-studio)
+//   /<slug>/admin o /admin  panel de la dueña
 const parts = window.location.pathname.split('/').filter(Boolean)
-export const SLUG = parts[0] && parts[0] !== 'admin' ? parts[0] : 'lumi-studio'
+export const ROUTE = parts[0] || ''
+export const IS_LANDING = parts.length === 0
+export const IS_ONBOARDING = parts[0] === 'registro'
+export const IS_PRICING = parts[0] === 'precios'
+export const IS_LEGAL = parts[0] === 'terminos' || parts[0] === 'privacidad'
+export const LEGAL_PAGE = parts[0] === 'terminos' ? 'terminos' : parts[0] === 'privacidad' ? 'privacidad' : null
+export const SLUG = parts[0] && !['admin', 'registro', 'precios', 'terminos', 'privacidad'].includes(parts[0]) ? parts[0] : 'lumi-studio'
 export const IS_ADMIN = parts[0] === 'admin' || parts[1] === 'admin'
 export const waLink = p => { const d = (p || '').replace(/\D/g, ''); return 'https://wa.me/' + (d.length === 10 ? '52' + d : d) }
+export const waTextLink = (p, text) => waLink(p) + '?text=' + encodeURIComponent(text || '')
+// Dirección URL de un negocio: solo minúsculas, números y guiones.
+export const slugify = t => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)
