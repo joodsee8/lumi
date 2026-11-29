@@ -105,7 +105,14 @@ export default function Onboarding() {
     // Guarda solo los datos del negocio (nunca la contraseña) antes de
     // registrarse, para que si hay que confirmar el correo no se pierdan.
     savePending({ name: f.name.trim(), slug: slugify(f.slug), industry: f.industry, phone: f.phone.trim(), timezone: f.timezone, email: f.email.trim() })
-    const { data, error } = await supabase.auth.signUp({ email: f.email.trim(), password: f.password })
+    // El enlace de confirmación vuelve a /registro (emailRedirectTo):
+    // sin esto Supabase usa el Site URL del proyecto, que por defecto es
+    // localhost y el enlace no crea sesión en ningún navegador.
+    const { data, error } = await supabase.auth.signUp({
+      email: f.email.trim(),
+      password: f.password,
+      options: { emailRedirectTo: `${window.location.origin}/registro` },
+    })
     if (error) {
       setBusy(false)
       if (error.message.includes('already')) {
@@ -170,7 +177,7 @@ export default function Onboarding() {
         {needConfirm && (
           <div className="card" style={{ background: 'var(--okbg)', marginBottom: 14 }}>
             <b>Revisa tu correo.</b>
-            <p className="mute">Te mandamos un enlace para confirmar tu cuenta. Tus datos ya quedaron guardados en este navegador: al volver aquí podrás terminar sin reescribir todo.</p>
+            <p className="mute">Te mandamos un enlace para confirmar tu cuenta. Ábrelo en este mismo navegador y aparato donde te registraste, para que tu sesión quede aquí. Tus datos ya quedaron guardados en este navegador: al volver aquí podrás terminar sin reescribir todo.</p>
             <p><button className="pri" disabled={busy} onClick={continueWithSession}>Ya confirmaste tu correo? Continuar</button></p>
           </div>
         )}
