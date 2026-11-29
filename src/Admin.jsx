@@ -5,12 +5,14 @@ import { Ambient, CountUp, Skeleton } from './fx'
 import { money, dayKey, dayLabel, timeLabel, errMsg, waLink, SLUG } from './lib'
 
 const DNF = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
-const TABS = [['dash', 'Resumen'], ['ag', 'Agenda'], ['svc', 'Servicios'], ['hr', 'Horarios']]
+const TABS = [['dash', 'Resumen'], ['ag', 'Agenda'], ['svc', 'Servicios'], ['hr', 'Horarios'], ['neg', 'Negocio'], ['gal', 'Galería']]
 const HELP = {
   dash: 'Este es el resumen de tu negocio. Revisa tus próximas citas.',
   ag: 'Aquí está tu día. Puedes cancelar citas o agendar una a mano.',
   svc: 'Cambia nombre, precio y duración; los horarios se recalculan solos.',
-  hr: 'Define jornada, comida y descansos, o bloquea fechas.'
+  hr: 'Define jornada, comida y descansos, o bloquea fechas.',
+  neg: 'Tu nombre, tu giro, tu anticipo y tu suscripción.',
+  gal: 'Las fotos reales que ven tus clientas.'
 }
 const STATUS = { confirmed: ['Confirmada', ''], completed: ['Completada', ''], cancelled: ['Cancelada', ' x'], no_show: ['No asistió', ' x'] }
 const hm = t => (t ? t.slice(0, 5) : '')
@@ -31,11 +33,22 @@ function Login() {
   const [f, setF] = useState({ email: '', password: '' })
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
+  const [forgot, setForgot] = useState(false)
+  const [sent, setSent] = useState(false)
   async function submit(e) {
     e.preventDefault(); setBusy(true); setErr('')
     const { error } = await supabase.auth.signInWithPassword(f)
     setBusy(false)
     if (error) setErr('Correo o contraseña incorrectos.')
+  }
+  async function sendReset(e) {
+    e.preventDefault(); setBusy(true); setErr('')
+    const { error } = await supabase.auth.resetPasswordForEmail(f.email.trim(), {
+      redirectTo: window.location.origin + window.location.pathname,
+    })
+    setBusy(false)
+    if (error) setErr('No pudimos mandar el correo. Revisa que el correo sea correcto.')
+    else setSent(true)
   }
   return (
     <><Ambient /><main style={{ maxWidth: 420 }}>
@@ -49,6 +62,16 @@ function Login() {
           <button className="pri" disabled={busy}>{busy ? 'Entrando…' : 'Entrar'}</button>
         </form>
         <p style={{ marginTop: 14 }}><a className="alink" href={`/${SLUG}`}>← Ir a la página de reservas</a></p>
+        {forgot ? (
+          <form onSubmit={sendReset} style={{ marginTop: 14 }}>
+            <label>Correo para recuperar tu contraseña<input type="email" value={f.email} onChange={e => setF({ ...f, email: e.target.value })} autoComplete="email" required /></label>
+            <button className="pri" disabled={busy}>{busy ? 'Enviando…' : 'Mandar enlace de recuperación'}</button>
+            {sent && <p className="mute">Revisa tu correo: te mandamos un enlace para poner una contraseña nueva.</p>}
+            <p><button type="button" className="link" onClick={() => setForgot(false)}>Volver a entrar</button></p>
+          </form>
+        ) : (
+          <p><button type="button" className="link" onClick={() => setForgot(true)}>Olvidé mi contraseña</button></p>
+        )}
       </div>
     </main></>
   )
@@ -76,7 +99,7 @@ function Panel({ user }) {
     <main style={{ maxWidth: 520 }}>
       <div className="card">
         <h3>Tu cuenta aún no está vinculada a un negocio</h3>
-        <p className="mute" style={{ margin: '8px 0 14px' }}>Falta registrar tu usuario en la tabla owners (paso 5 del archivo schema.sql).</p>
+        <p className="mute" style={{ margin: '8px 0 14px' }}>Crea tu negocio en <a className="alink" href="/registro">/registro</a> y vuelve a entrar.</p>
         <button onClick={() => supabase.auth.signOut()}>Salir</button>
       </div>
     </main>
@@ -100,6 +123,15 @@ function Console({ biz, reload }) {
     setRows(data || [])
   }, [b.id])
   useEffect(() => { refresh() }, [refresh])
+  // Aviso en vivo cuando entra una cita nueva (requiere replicación de
+  // appointments activa en Supabase: Database → Replication).
+  useEffect(() => {
+    const ch = supabase.channel('appt-' + b.id)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'appointments', filter: `business_id=eq.${b.id}` },
+        () => { refresh(); say('¡Nueva cita recibida!') })
+      .subscribe()
+    return () => { supabase.removeChannel(ch) }
+  }, [b.id, refresh, say])
   useEffect(() => { say(HELP[tab], { mood: tab === 'dash' ? 'happy' : 'idle' }) }, [tab, say])
 
   return (
@@ -119,6 +151,8 @@ function Console({ biz, reload }) {
         {tab === 'ag' && <Agenda b={b} rows={rows} refresh={refresh} say={say} services={biz.services} newOpen={newOpen} setNewOpen={setNewOpen} />}
         {tab === 'svc' && <ServicesEd b={b} services={biz.services} reload={reload} say={say} />}
         {tab === 'hr' && <HoursEd b={b} schedules={biz.schedules} blocked={biz.blocked} reload={reload} say={say} />}
+        {tab === 'neg' && <BusinessEd b={b} reload={reload} say={say} />}
+        {tab === 'gal' && <GalleryEd b={b} say={say} />}
       </div></main>
       <Pixi msg={msg} onTap={() => say(HELP[tab], 6500)} />
     </>
@@ -144,6 +178,7 @@ function Dash({ b, rows, onNew }) {
         <div><h2>Resumen</h2><p className="mute">Tu negocio de un vistazo.</p></div>
         <button className="pri" onClick={onNew}>Nueva cita</button>
       </div>
+      <p><span className="badge">Suscripción: {b.subscription_status === 'trial' ? 'Prueba' : b.subscription_status === 'active' ? 'Activa' : b.subscription_status === 'past_due' ? 'Pago vencido' : 'Cancelada'} · Plan {b.plan || 'base'}</span>{b.trial_ends_at && b.subscription_status === 'trial' ? <span className="mute"> · prueba hasta {new Date(b.trial_ends_at).toLocaleDateString('es-MX')}</span> : null}</p>
       <div className="kpis">{k.map(([l, v, fmt]) => <div className="card kpi" key={l}><span className="mute">{l}</span><b>{rows ? <CountUp v={v} fmt={fmt} /> : '…'}</b></div>)}</div>
       <h3>Próximas citas</h3>
       {rows && (nxt.length
@@ -163,6 +198,19 @@ function Agenda({ b, rows, refresh, say, services, newOpen, setNewOpen }) {
   const [date, setDate] = useState(dayKey(new Date(), tz))
   const list = (rows || []).filter(a => dayKey(new Date(a.starts_at), tz) === date)
 
+  function exportCsv() {
+    const head = ['Fecha', 'Hora', 'Clienta', 'Teléfono', 'Servicio', 'Precio', 'Anticipo', 'Estado']
+    const lines = (rows || []).filter(a => dayKey(new Date(a.starts_at), tz) === date).map(a => [
+      dayKey(new Date(a.starts_at), tz), timeLabel(a.starts_at, tz), a.clients?.name || '',
+      a.clients?.phone || '', a.services?.name || '', a.price, a.deposit_paid ? 'pagado' : 'pendiente', a.status,
+    ].map(v => `"${String(v).replace(/"/g, '""')}"`).join(','))
+    const blob = new Blob([[head.join(','), ...lines].join('\n')], { type: 'text/csv;charset=utf-8' })
+    const u = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = u; link.download = `citas-${date}.csv`; link.click()
+    URL.revokeObjectURL(u)
+  }
+
   async function setStatus(a, status) {
     if (status === 'cancelled' && !window.confirm('¿Cancelar esta cita? El horario quedará libre.')) return
     const { error } = await supabase.from('appointments').update({ status }).eq('id', a.id)
@@ -170,11 +218,18 @@ function Agenda({ b, rows, refresh, say, services, newOpen, setNewOpen }) {
     else { say(status === 'cancelled' ? 'Cita cancelada. El horario quedó libre.' : 'Cita actualizada.'); refresh() }
   }
 
+  async function toggleDeposit(a) {
+    const { error } = await supabase.from('appointments').update({ deposit_paid: !a.deposit_paid }).eq('id', a.id)
+    if (error) say('No se pudo actualizar el anticipo.')
+    else { say(a.deposit_paid ? 'Anticipo marcado como pendiente.' : 'Anticipo marcado como pagado.'); refresh() }
+  }
+
   return (
     <>
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <h2>Agenda</h2>
-        <button className="pri" onClick={() => setNewOpen(!newOpen)}>{newOpen ? 'Cerrar' : 'Nueva cita'}</button>
+        <div className="row"><button onClick={exportCsv}>Exportar CSV</button>
+        <button className="pri" onClick={() => setNewOpen(!newOpen)}>{newOpen ? 'Cerrar' : 'Nueva cita'}</button></div>
       </div>
       {newOpen && <NewAppt b={b} services={services.filter(s => s.active)} say={say}
         onSaved={d => { setNewOpen(false); if (d) setDate(d); refresh() }} />}
@@ -186,6 +241,9 @@ function Agenda({ b, rows, refresh, say, services, newOpen, setNewOpen }) {
               <div className="item appt" key={a.id} style={a.status === 'cancelled' ? { opacity: .6 } : null}>
                 <div className="n">
                   <b>{timeLabel(a.starts_at, tz)}–{timeLabel(a.ends_at, tz)}</b> <span className={'badge' + x}>{lbl}</span>
+                  {b.deposit_required && (a.deposit_paid
+                    ? <span className="badge">Anticipo pagado</span>
+                    : <span className="badge x">Anticipo pendiente</span>)}
                   <div>{a.clients?.name} · {a.services?.name}</div>
                   <div className="mute">{a.clients?.phone}{a.created_by === 'owner' ? ' · agendada por ti' : ''}</div>
                 </div>
@@ -194,6 +252,12 @@ function Agenda({ b, rows, refresh, say, services, newOpen, setNewOpen }) {
                     <a className="btn" href={waLink(a.clients?.phone)} target="_blank" rel="noreferrer">WhatsApp</a>
                     <button onClick={() => setStatus(a, 'completed')}>Completada</button>
                     <button onClick={() => setStatus(a, 'cancelled')}>Cancelar cita</button>
+                    {b.deposit_required && <button onClick={() => toggleDeposit(a)}>{a.deposit_paid ? 'Marcar anticipo pendiente' : 'Marcar anticipo pagado'}</button>}
+                  </div>
+                )}
+                {a.status === 'completed' && b.deposit_required && (
+                  <div className="acts">
+                    <button onClick={() => toggleDeposit(a)}>{a.deposit_paid ? 'Marcar anticipo pendiente' : 'Marcar anticipo pagado'}</button>
                   </div>
                 )}
               </div>)
@@ -212,6 +276,7 @@ function NewAppt({ b, services, say, onSaved }) {
   const [f, setF] = useState({ name: '', phone: '' })
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
+  const [depositPaid, setDepositPaid] = useState(false)
   const s = services.find(x => x.id === svc)
 
   useEffect(() => {
@@ -235,7 +300,8 @@ function NewAppt({ b, services, say, onSaved }) {
     const start = new Date(slot)
     const { error } = await supabase.from('appointments').insert({
       business_id: b.id, client_id: c.id, service_id: s.id, starts_at: start.toISOString(),
-      ends_at: new Date(start.getTime() + s.duration_min * 60000).toISOString(), price: s.price, created_by: 'owner'
+      ends_at: new Date(start.getTime() + s.duration_min * 60000).toISOString(), price: s.price, created_by: 'owner',
+      deposit_paid: b.deposit_required ? depositPaid : false
     })
     setBusy(false)
     if (error) { setErr(error.code === '23P01' ? 'Ese horario ya está ocupado.' : errMsg(error)); return }
@@ -252,6 +318,9 @@ function NewAppt({ b, services, say, onSaved }) {
         : <div className="empty" style={{ marginBottom: 14 }}>No hay horarios libres ese día.</div>}
       <label>Nombre de la clienta<input value={f.name} onChange={e => setF({ ...f, name: e.target.value })} /></label>
       <label>Teléfono<input value={f.phone} inputMode="tel" onChange={e => setF({ ...f, phone: e.target.value })} /></label>
+      {b.deposit_required && (
+        <label className="tg"><input type="checkbox" checked={depositPaid} onChange={e => setDepositPaid(e.target.checked)} /> La clienta ya pagó el anticipo ({money(b.deposit_amount)})</label>
+      )}
       <div className="err">{err}</div>
       <button className="pri" disabled={busy} onClick={save}>{busy ? 'Guardando…' : 'Agendar cita'}</button>
     </div>
@@ -270,7 +339,7 @@ function ServicesEd({ b, services, reload, say }) {
     if (v !== Number(s[key])) upd(s.id, { [key]: v })
   }
   async function add() {
-    const { error } = await supabase.from('services').insert({ business_id: b.id, name: 'Nuevo servicio', category: 'Pestañas', duration_min: 60, price: 0, sort_order: services.length + 1 })
+    const { error } = await supabase.from('services').insert({ business_id: b.id, name: 'Nuevo servicio', category: services[0]?.category || 'General', duration_min: 60, price: 0, sort_order: services.length + 1 })
     if (error) say('No se pudo agregar.'); else { say('Servicio agregado. Edita su nombre y precio.'); reload() }
   }
   return (
@@ -287,7 +356,8 @@ function ServicesEd({ b, services, reload, say }) {
               <label className="tg"><input type="checkbox" defaultChecked={s.active} onChange={e => upd(s.id, { active: e.target.checked })} /> Visible</label>
             </div>
             <label>Nombre<input defaultValue={s.name} onBlur={e => { const v = e.target.value.trim(); if (v && v !== s.name) upd(s.id, { name: v }); else e.target.value = s.name }} /></label>
-            <label>Categoría<select defaultValue={s.category} onChange={e => upd(s.id, { category: e.target.value })}><option>Pestañas</option><option>Uñas</option></select></label>
+            <label>Categoría<input defaultValue={s.category} list="cats" onBlur={e => { const v = e.target.value.trim(); if (v && v !== s.category) upd(s.id, { category: v }); else e.target.value = s.category }} /></label>
+            <datalist id="cats">{[...new Set(services.map(x => x.category))].map(c => <option key={c} value={c} />)}</datalist>
             <label>Duración (min)<input type="number" step="15" inputMode="numeric" defaultValue={s.duration_min} onBlur={e => num(e, s, 'duration_min', 15, 480)} /></label>
             <label>Precio ($)<input type="number" step="10" inputMode="numeric" defaultValue={s.price} onBlur={e => num(e, s, 'price', 0, 100000)} /></label>
           </div>
@@ -352,6 +422,106 @@ function HoursEd({ b, schedules, blocked, reload, say }) {
         {blocked.length ? blocked.map(d => <span className="badge" key={d.id}>{dayLabel(d.day)} <button className="link" style={{ padding: '0 4px', minHeight: 0 }} onClick={() => unblock(d.id)} aria-label="Quitar bloqueo">✕</button></span>)
           : <span className="mute">Sin fechas bloqueadas.</span>}
       </div>
+    </>
+  )
+}
+
+/* ---------- Negocio: marca, pagos y suscripción ---------- */
+function BusinessEd({ b, reload, say }) {
+  const [f, setF] = useState({
+    name: b.name || '', tagline: b.tagline || '', industry: b.industry || '',
+    logo_url: b.logo_url || '', phone: b.phone || '', address: b.address || '',
+    cancel_hours: b.cancel_hours ?? 24, timezone: b.timezone || 'America/Mexico_City',
+    payment_provider: b.payment_provider || 'ninguno', payment_link: b.payment_link || '',
+    deposit_amount: b.deposit_amount ?? 0, deposit_required: !!b.deposit_required,
+  })
+  const set = (k, v) => setF(p => ({ ...p, [k]: v }))
+  async function save(e) {
+    e.preventDefault()
+    const patch = { ...f, deposit_amount: Number(f.deposit_amount) || 0 }
+    if (patch.deposit_required && (!patch.payment_link || patch.deposit_amount <= 0)) {
+      say('Para exigir anticipo pon el enlace de pago y un monto mayor a 0.'); return
+    }
+    const { error } = await supabase.from('businesses').update(patch).eq('id', b.id)
+    if (error) say('No se pudo guardar tu negocio.')
+    else { say('Negocio guardado.'); reload() }
+  }
+  return (
+    <form onSubmit={save}>
+      <h2>Mi negocio</h2><p className="mute">Esto es lo que ven tus clientas.</p>
+      <label>Nombre<input value={f.name} onChange={e => set('name', e.target.value)} required /></label>
+      <label>Frase bajo el nombre (tagline)<input value={f.tagline} onChange={e => set('tagline', e.target.value)} placeholder="Pestañas y uñas" /></label>
+      <label>Giro<input value={f.industry} onChange={e => set('industry', e.target.value)} placeholder="Belleza" /></label>
+      <label>Logo (URL de imagen)<input value={f.logo_url} onChange={e => set('logo_url', e.target.value)} placeholder="https://…" /></label>
+      <label>Teléfono / WhatsApp<input value={f.phone} onChange={e => set('phone', e.target.value)} inputMode="tel" /></label>
+      <label>Dirección<input value={f.address} onChange={e => set('address', e.target.value)} /></label>
+      <label>Cancelación hasta (horas antes)<input type="number" min="1" max="168" value={f.cancel_hours} onChange={e => set('cancel_hours', e.target.value)} /></label>
+      <label>Zona horaria<select value={f.timezone} onChange={e => set('timezone', e.target.value)}>
+        <option value="America/Mexico_City">Ciudad de México</option>
+        <option value="America/Monterrey">Monterrey</option>
+        <option value="America/Merida">Mérida / Cancún</option>
+        <option value="America/Tijuana">Tijuana</option>
+        <option value="America/Guadalajara">Guadalajara</option>
+      </select></label>
+
+      <h3 style={{ margin: '22px 0 10px' }}>Anticipo de las clientas</h3>
+      <p className="mute">La clienta paga con tu enlace (Mercado Pago o Stripe) antes de confirmar. Lumi no recibe ese dinero.</p>
+      <label>Proveedor<select value={f.payment_provider} onChange={e => set('payment_provider', e.target.value)}>
+        <option value="ninguno">Sin anticipo</option>
+        <option value="mercado_pago">Mercado Pago</option>
+        <option value="stripe">Stripe</option>
+      </select></label>
+      <label>Enlace de pago<input value={f.payment_link} onChange={e => set('payment_link', e.target.value)} placeholder="https://mpago.la/… o https://buy.stripe.com/…" /></label>
+      <label>Anticipo ($)<input type="number" min="0" step="10" value={f.deposit_amount} onChange={e => set('deposit_amount', e.target.value)} /></label>
+      <label className="tg"><input type="checkbox" checked={f.deposit_required} onChange={e => set('deposit_required', e.target.checked)} /> Exigir anticipo para confirmar</label>
+
+      <h3 style={{ margin: '22px 0 10px' }}>Suscripción a Lumi</h3>
+      <p>Estado: <b>{b.subscription_status === 'trial' ? 'Prueba' : b.subscription_status === 'active' ? 'Activa' : b.subscription_status === 'past_due' ? 'Pago vencido' : 'Cancelada'}</b> · Plan: <b>{b.plan || 'base'}</b>{b.trial_ends_at && b.subscription_status === 'trial' ? ` · prueba hasta ${new Date(b.trial_ends_at).toLocaleDateString('es-MX')}` : ''}</p>
+      <p className="mute">Tu suscripción la gestiona el equipo de Lumi. Ver precios en <a className="alink" href="/precios">/precios</a>.</p>
+      <p><button className="pri" type="submit">Guardar negocio</button></p>
+    </form>
+  )
+}
+
+/* ---------- Galería: fotos reales ---------- */
+function GalleryEd({ b, say }) {
+  const [items, setItems] = useState(null)
+  const [f, setF] = useState({ title: '', image_url: '' })
+  const load = useCallback(async () => {
+    const { data } = await supabase.from('gallery_items').select('*').eq('business_id', b.id).order('sort_order')
+    setItems(data || [])
+  }, [b.id])
+  useEffect(() => { load() }, [load])
+  async function add(e) {
+    e.preventDefault()
+    if (!/^https?:\/\//.test(f.image_url.trim())) { say('Pon una URL de imagen válida (https://…).'); return }
+    const { error } = await supabase.from('gallery_items').insert({
+      business_id: b.id, title: f.title.trim(), image_url: f.image_url.trim(), sort_order: (items?.length || 0) + 1,
+    })
+    if (error) say('No se pudo agregar la foto.')
+    else { say('Foto agregada a tu galería.'); setF({ title: '', image_url: '' }); load() }
+  }
+  async function del(id) {
+    const { error } = await supabase.from('gallery_items').delete().eq('id', id)
+    if (error) say('No se pudo quitar la foto.'); else { say('Foto quitada.'); load() }
+  }
+  return (
+    <>
+      <h2>Galería</h2><p className="mute">Las fotos que ven tus clientas en la pestaña Galería.</p>
+      <form onSubmit={add} className="card" style={{ marginTop: 12 }}>
+        <label>Título<input value={f.title} onChange={e => setF({ ...f, title: e.target.value })} placeholder="Gel rosa" /></label>
+        <label>URL de la imagen<input value={f.image_url} onChange={e => setF({ ...f, image_url: e.target.value })} placeholder="https://…" /></label>
+        <button className="pri" type="submit">Agregar foto</button>
+      </form>
+      {!items ? <p className="mute">Cargando…</p> : items.length ? (
+        <div className="list">{items.map(g => (
+          <div className="item" key={g.id}>
+            <img src={g.image_url} alt={g.title || 'Foto'} style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 10 }} loading="lazy" />
+            <div className="n"><b>{g.title || 'Sin título'}</b><span className="mute">{g.image_url.slice(0, 48)}…</span></div>
+            <button onClick={() => del(g.id)}>Quitar</button>
+          </div>
+        ))}</div>
+      ) : <div className="empty">Aún no tienes fotos. Agrega la primera con el formulario de arriba.</div>}
     </>
   )
 }
