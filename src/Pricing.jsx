@@ -1,12 +1,11 @@
 import { Ambient } from './fx'
 
 // Precios de Lumi (venta por suscripción al negocio, no a la clienta).
-// PRECIOS POR DEFINIR: Jose edita los montos aquí cuando decida el precio
-// final. Mientras digan "Por definir", la página no cobra nada.
+// Precios definidos por Jose el 2026-11-29: Base $149, Pro $299 al mes (MXN).
 export const PLANS = [
   { id: 'trial', name: 'Prueba', price: '$0', per: '14 días', feats: ['Página de reservas con tu dirección', 'Reservas y cancelaciones en línea', 'Panel de la dueña con agenda', '1 negocio, servicios ilimitados'] },
-  { id: 'base', name: 'Base', price: 'Por definir', per: 'al mes', feats: ['Todo lo de la prueba', 'Anticipo por Mercado Pago o Stripe', 'Galería de trabajos reales', 'Exportar citas a CSV'] },
-  { id: 'pro', name: 'Pro', price: 'Por definir', per: 'al mes', feats: ['Todo lo de Base', 'Soporte prioritario'], soon: 'Próximamente: recordatorios automáticos por WhatsApp y correo' },
+  { id: 'base', name: 'Base', price: '$149', per: 'al mes', feats: ['Todo lo de la prueba', 'Anticipo por Mercado Pago o Stripe', 'Galería de trabajos reales', 'Exportar citas a CSV'] },
+  { id: 'pro', name: 'Pro', price: '$299', per: 'al mes', feats: ['Todo lo de Base', 'Soporte prioritario'], soon: 'Próximamente: recordatorios automáticos por WhatsApp y correo' },
 ]
 
 export default function Pricing() {
@@ -31,7 +30,7 @@ export default function Pricing() {
             </div>
           ))}
         </div>
-        <p className="mute">Los precios del plan Base y Pro los define el equipo de Lumi antes de cobrar. La prueba de 14 días no pide tarjeta.</p>
+        <p className="mute">Precios en pesos mexicanos, al mes. La prueba de 14 días no pide tarjeta.</p>
         <p><a className="alink" href="/terminos">Términos</a> · <a className="alink" href="/privacidad">Aviso de privacidad</a></p>
       </main>
     </>
